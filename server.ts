@@ -382,12 +382,17 @@ function sleep(ms: number): Promise<void> {
 }
 
 async function generateWithSmartFallback<T>(
-  attempts: Array<{ label: string; isSearch?: boolean; delayBeforeMs?: number; run: () => Promise<T> }>
+  attempts: Array<{ label: string; isSearch?: boolean; delayBeforeMs?: number; run: () => Promise<T> }>,
+  maxTotalMs = 45000
 ): Promise<T> {
+  const startedAt = Date.now();
   let lastError: unknown;
   for (const attempt of attempts) {
     if (attempt.isSearch && Date.now() < searchGroundingCooldownUntil) {
       continue;
+    }
+    if (lastError && Date.now() - startedAt > maxTotalMs) {
+      break;
     }
     if (attempt.delayBeforeMs && attempt.delayBeforeMs > 0) {
       await sleep(attempt.delayBeforeMs);
@@ -517,38 +522,6 @@ ${query}
 
       const parsed = await generateWithSmartFallback([
         {
-          label: "flash-lite+search",
-          isSearch: true,
-          run: async () => {
-            const resp = await ai.models.generateContent({
-              model: PRIMARY_MODEL,
-              contents: userPrompt,
-              config: {
-                systemInstruction: SYSTEM_INSTRUCTION,
-                tools: [{ googleSearch: {} }],
-                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-              },
-            });
-            return executeAndValidate(PRIMARY_MODEL, resp);
-          },
-        },
-        {
-          label: "hydrogen+search",
-          isSearch: true,
-          run: async () => {
-            const resp = await ai.models.generateContent({
-              model: FALLBACK_MODEL,
-              contents: userPrompt,
-              config: {
-                systemInstruction: SYSTEM_INSTRUCTION,
-                tools: [{ googleSearch: {} }],
-                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-              },
-            });
-            return executeAndValidate(FALLBACK_MODEL, resp);
-          },
-        },
-        {
           label: "flash-lite-direct-json",
           run: async () => {
             const resp = await ai.models.generateContent({
@@ -558,7 +531,7 @@ ${query}
                 systemInstruction: SYSTEM_INSTRUCTION,
                 responseMimeType: "application/json",
                 responseSchema: VERIFICATION_RESPONSE_SCHEMA,
-                thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
+                thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
               },
             });
             return executeAndValidate(PRIMARY_MODEL, resp);
@@ -581,8 +554,24 @@ ${query}
           },
         },
         {
+          label: "flash-lite+search",
+          isSearch: true,
+          run: async () => {
+            const resp = await ai.models.generateContent({
+              model: PRIMARY_MODEL,
+              contents: userPrompt,
+              config: {
+                systemInstruction: SYSTEM_INSTRUCTION,
+                tools: [{ googleSearch: {} }],
+                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+              },
+            });
+            return executeAndValidate(PRIMARY_MODEL, resp);
+          },
+        },
+        {
           label: "flash-lite-direct-retry",
-          delayBeforeMs: 1200,
+          delayBeforeMs: 800,
           run: async () => {
             const resp = await ai.models.generateContent({
               model: PRIMARY_MODEL,
@@ -591,7 +580,7 @@ ${query}
                 systemInstruction: SYSTEM_INSTRUCTION,
                 responseMimeType: "application/json",
                 responseSchema: VERIFICATION_RESPONSE_SCHEMA,
-                thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
+                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
               },
             });
             return executeAndValidate(PRIMARY_MODEL, resp);
@@ -706,6 +695,10 @@ ${query}
       const { statusCode, message } = formatApiError(err);
       res.status(statusCode).json({ error: message });
     }
+  });
+
+  app.use("/api", (_req: Request, res: Response) => {
+    res.status(404).json({ error: "API রুট খুঁজে পাওয়া যায়নি।" });
   });
 
   if (process.env.NODE_ENV !== "production") {

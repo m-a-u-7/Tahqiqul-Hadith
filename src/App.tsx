@@ -14,6 +14,7 @@ import { HistoryPage } from './components/HistoryPage';
 import { TerminologyDictionaryPage } from './components/TerminologyDictionaryPage';
 import { VerificationReport } from './components/VerificationReport';
 import type { HadithVerificationResult, HistoryEntry } from './types/hadith';
+import { parseApiJsonResponse } from './utils/safeFetchJson';
 
 const HISTORY_STORAGE_KEY = 'rijal_checker_history_v1';
 const THEME_STORAGE_KEY = 'rijal_checker_theme_v1';
@@ -109,18 +110,18 @@ export default function App() {
     setLoading(true);
     setError(null);
 
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 70000);
+
     try {
       const response = await fetch('/api/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query: trimmed }),
+        signal: controller.signal,
       });
 
-      const data = (await response.json()) as HadithVerificationResult & { error?: string };
-
-      if (!response.ok) {
-        throw new Error(data.error || 'হাদিস যাচাই করতে ব্যর্থ হয়েছে।');
-      }
+      const data = await parseApiJsonResponse<HadithVerificationResult>(response);
 
       resultRef.current = data;
       setResult(data);
@@ -138,12 +139,17 @@ export default function App() {
 
       navigateTo('result');
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'সার্ভারের সাথে সংযোগ করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।'
-      );
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        setError('যাচাই করতে নির্ধারিত সময়ের বেশি লেগেছে। অনুগ্রহ করে আবার চেষ্টা করুন।');
+      } else {
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'সার্ভারের সাথে সংযোগ করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।'
+        );
+      }
     } finally {
+      window.clearTimeout(timeoutId);
       setLoading(false);
     }
   }

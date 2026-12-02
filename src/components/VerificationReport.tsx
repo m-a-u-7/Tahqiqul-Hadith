@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import type { GradeCode, HadithVerificationResult } from '../types/hadith';
 import { exportTahqiqPdf } from '../utils/exportTahqiqPdf';
+import { parseApiJsonResponse } from '../utils/safeFetchJson';
 import { RijalTimeline } from './RijalTimeline';
 
 interface VerificationReportProps {
@@ -502,13 +503,7 @@ export function VerificationReport({ result }: VerificationReportProps) {
           contextSummary: `${safeRuling.labelBn} — ${safeRuling.summaryBn} (${result.primaryBookBn || ''})`,
         }),
       });
-      const data = (await res.json()) as {
-        answerBn?: string;
-        error?: string;
-      };
-      if (!res.ok) {
-        throw new Error(data.error || 'উত্তর আনতে সমস্যা হয়েছে।');
-      }
+      const data = await parseApiJsonResponse<{ answerBn?: string }>(res);
       setFollowupHistory((prev) => [
         ...prev,
         {
