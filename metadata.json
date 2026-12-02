@@ -1,0 +1,6 @@
+{
+  "name": "রিজাল চেকার — হাদিস ও সনদ যাচাই",
+  "description": "হাদিস, অনুবাদ ও রেফারেন্সের সনদ ও রাবী (রিজাল) বিশ্লেষণসহ মান যাচাই এবং হাদিসের ব্যাখ্যার অ্যাপ।",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
