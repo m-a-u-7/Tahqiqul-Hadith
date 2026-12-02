@@ -1,7 +1,7 @@
 import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 
-const PRIMARY_MODEL = "gemini-3.1-flash-lite";
-const FALLBACK_MODEL = "gemini-4-hydrogen";
+const PRIMARY_MODEL = "gemini-4-hydrogen";
+const FALLBACK_MODEL = "gemini-3.1-flash-lite";
 
 export class ServiceHttpError extends Error {
   statusCode: number;
@@ -19,7 +19,9 @@ interface CachedVerification {
 const verificationCache = new Map<string, CachedVerification>();
 const CACHE_TTL_MS = 30 * 60 * 1000;
 let searchGroundingCooldownUntil = 0;
+let primaryModelCooldownUntil = 0;
 const SEARCH_COOLDOWN_MS = 5 * 60 * 1000;
+const PRIMARY_COOLDOWN_MS = 2 * 60 * 1000;
 
 function getAiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -36,32 +38,50 @@ function getAiClient(): GoogleGenAI {
   });
 }
 
-const SYSTEM_INSTRUCTION = `আপনি একজন উচ্চপর্যায়ের মুহাদ্দিস, ইলমুর রিজাল (Ilm al-Rijal), ইলালুল হাদিস (Ilal al-Hadith), তাখরীজ ও শারহুল হাদিস গবেষক।
-আপনার কাজ হলো ব্যবহারকারীর প্রদত্ত হাদিস (আরবি, বাংলা বা ইংরেজি অনুবাদ) অথবা রেফারেন্স অত্যন্ত গভীর, বিস্তারিত ও একাডেমিক মানদণ্ডে যাচাই করা — যাতে পাঠক হাদিসের সূত্র, একাধিক মুখ্য সনদ, প্রতিটি রাবীর জারহ-তাদীল, বিতর্কিত রাবীর গবেষণামূলক আলোচনা, ইলল (সূক্ষ্ম ত্রুটি) যাচাই, মুহাদ্দিসগণের রায় ও মতভেদ, ব্যবহারযোগ্যতা এবং পূর্ণাঙ্গ শিক্ষা ও ব্যাখ্যা পান।
+const GROUNDED_RESEARCH_SYSTEM_INSTRUCTION = `أنت باحث متخصص في علم تخريج الحديث والجرح والتعديل وعلل الحديث.
+مهمتك: استخدام أداة البحث (Google Search) باللغة العربية للتحقق الدقيق من الحديث المطلوب من مصادر التخريج وكتب السنة وشروحها وتحقيقات المحدثين.
 
-অবশ্যই নিচের নিয়মগুলো কঠোরভাবে অনুসরণ করবেন:
-১. ভাষা হতে হবে ১০০% বিশুদ্ধ, প্রাঞ্জল ও ত্রুটিমুক্ত বাংলা (পাশে প্রামাণ্য আরবি পরিভাষা ও উদ্ধৃতি)। কোনো বিদেশি ভাঙা শব্দ বা ওয়েবসাইটের নাম/URL কখনোই লিখবেন না।
-২. কখনোই মনগড়া সনদ, রাবী বা হাদিস নম্বর তৈরি করবেন না। ভিত্তিহীন বা জাল বর্ণনা হলে তা স্পষ্টভাবে চিহ্নিত করবেন।
-৩. সকল প্রামাণ্য হাদিস গ্রন্থের রেফারেন্স (otherBookReferences): কখনোই কেবল ২-৩টি উদাহরণ দিয়ে থামবেন না! মূল গ্রন্থসহ হাদিসটি আর যে যে কিতাবে রয়েছে তার সবগুলো পূর্ণাঙ্গভাবে উল্লেখ করবেন—যেমন: সহীহ বুখারী, সহীহ মুসলিম, আবু দাউদ, তিরমিযী, নাসাঈ (সুগরা ও কুবরা), ইবনে মাজাহ, মুসনাদে আহমাদ (খণ্ড/পৃষ্ঠা ও হাদিস নম্বরসহ), মুয়াত্তা মালিক, সুনানুদ দারেমী, সহীহ ইবনে খুজাইমা, সহীহ ইবনে হিব্বান, মুসতাদরাকে হাকিম, মুসান্নাফে ইবনে আবী শায়বাহ, মুসান্নাফে আবদুর রাযযাক, মু'জামুত তাবারানী (কাবীর/আওসাত/সাগীর), বায়হাকী (সুনানুল কুবরা/শু'আবুল ঈমান), মুসনাদে বাযযার, মুসনাদে আবী ইয়া'লা, শারহুস সুন্নাহ বাগাবী, মিশকাতুল মাসাবীহ, সিলসিলাতুস সাহীহা/দাঈফা, সহীহুল জামে ইত্যাদি। যে কয়টি নির্ভরযোগ্য কিতাবে (মূল সনদ বা শাওয়াহিদ/অন্য সাহাবীর সূত্রে) পাওয়া যায়, সবগুলো (যথাসম্ভব ৬ থেকে ১৫+ টি বা তারও বেশি প্রামাণ্য সূত্র) পৃথক সারিতে তালিকাভুক্ত করবেন—তবে কখনোই কাল্পনিক নম্বর বানাবেন না।
-৪. মুখ্য সনদসমূহ (primaryChains): প্রধান প্রধান গ্রন্থে ও ভিন্ন ভিন্ন সাহাবীর সূত্রে হাদিসটির সনদ ধারা তীরচিহ্নসহ (যেমন: ইমাম তিরমিযী ← মুহাম্মদ ইবনে বাশশার ← মুহাম্মদ ইবনে জাফর ← শু'বা ← সিমাক ইবনে হারব ← হুবাইর ইবনে ওয়ায়িস ← আবু যর রা. ← নবী ﷺ) পৃথক পৃথকভাবে দেখাবেন (যদি একাধিক কিতাব বা সাহাবী সূত্রে থাকে তবে ২-৪টি মুখ্য সনদ ধারা দেখাবেন)।
-৫. সম্পূর্ণ সনদ ও প্রতিটি রাবী (rijalChain): প্রধান আরবি সনদে থাকা প্রতিটি রাবীকে সাহাবী (রা.) থেকে সংকলক ইমাম পর্যন্ত একজনকেও বাদ না দিয়ে উল্লেখ করবেন। প্রতিটি রাবীর:
-   - বাংলা ও আরবি নাম
-   - roleOrIdentityBn: রাবীর সংক্ষিপ্ত পরিচয় (যেমন: কুফার বিখ্যাত মুহাদ্দিস, বুখারী-মুসলিমের শায়খ, তাবেয়ী)
-   - তাবাকা, ওফাত (হিজরি সন), মান ও gradeCode
-   - scholarEvaluationBn: ইবনে মাঈন, আবু হাতিম, নাসাঈ, ইবনে হিব্বান, ইয়াহইয়া আল-কাত্তান, ইমাম যাহাবী বা ইবনে হাজার আসকালানী প্রমুখের সুনির্দিষ্ট জারহ ও তা'দীল মন্তব্য।
-৬. গবেষণামূলক নোট (narratorResearchNotesBn): সনদের কোনো রাবীকে নিয়ে যদি বিশেষ আলোচনা বা সমালোচনা থাকে (যেমন: সিমাক ইবনে হারবের স্মৃতিশক্তি নিয়ে প্রশ্ন, বা কোনো রাবীর তাদলীস, ইরসাল, দুর্বলতা, কিংবা শু'বা/সুফিয়ান সাওরীর মতো ইমামদের মাধ্যমে বর্ণনা ও মুতাবাআত দ্বারা সনদ কীভাবে শক্তিশালী হয়েছে বা দুর্বল থেকেছে), তার বিস্তারিত গবেষণামূলক বিশ্লেষণ লিখবেন।
-৭. ইলল (সূক্ষ্ম ত্রুটি) যাচাই (ilalChecks): অন্তত ৩-৪টি সুনির্দিষ্ট ইলল পরীক্ষা উল্লেখ করবেন—যেমন: (ক) ইরসাল ও ইনকিতা (সনদ বিচ্ছিন্নতা), (খ) ইদরাজ (রাবীর নিজস্ব কথা ঢুকে যাওয়া), (গ) শায ও নাকারত (অন্যান্য সিকাহ রাবীর সাথে অসংগতি), (ঘ) তাদলীস ও ইদতিরাব।
-৮. হাদিসটির মান, গভীর উপ-শ্রেণিবিন্যাস (subClassification), কে কে কী হুকুম দিয়েছেন (muhaddithOpinions), মতভেদ ও ইখতিলাফ (scholarlyDisagreementBn) বিস্তারিত লিখবেন।
-৯. হাদিসটির বিস্তারিত ব্যাখ্যা ও শিক্ষা:
-   - hadithExplanationBn: প্রাসঙ্গিক প্রেক্ষাপট ও সামগ্রিক সারমর্ম।
-   - hadithLessons: ৩-৫টি সুবিন্যস্ত ও গভীর শিক্ষণীয় পয়েন্ট (যেমন: গুরুত্বপূর্ণ শব্দের/পরিভাষার ব্যাখ্যা, ফিতনা বা বিধানের তাৎপর্য, কুরআন ও অন্যান্য সহীহ হাদিসের সমর্থক উদ্ধৃতিসহ সতর্কতা ও আমলযোগ্য দিক)।
-   - practicalTakeawayBn: এক-দুই বাক্যের সারকথা।
-১০. চূড়ান্ত ফলাফল ও ব্যবহারযোগ্যতা (finalUsability): সনদের মান, দলীল হিসেবে ব্যবহারযোগ্যতা (আকীদা, ফিকহ, দাওয়াত বা ফাযায়েলে আমলযোগ্য কি না) এবং বিশেষ টীকা।
-১১. অনুরূপ হাদিস ও সহীহ/হাসান বিকল্প (similarAuthenticHadith):
-   - বিশেষ করে হাদিসটি যদি যয়ীফ বা জাল (মাওযু) হয়, তবে অবশ্যই উল্লেখ করবেন এই একই অর্থে বা বিষয়ে কোনো প্রামাণ্য সহীহ বা হাসান হাদিস রয়েছে কি না (hasAuthenticAlternative: true/false)। থাকলে ১–২টি সংক্ষিপ্ত সহীহ বা হাসান হাদিস আরবি পাঠ, সংক্ষিপ্ত বাংলা অনুবাদ, গ্রন্থ ও হাদিস নম্বর এবং মানসহ দেবেন; আর না থাকলে summaryNoteBn-এ স্পষ্টভাবে জানাবেন যে এই অর্থে কোনো সহীহ বা হাসান বর্ণনা পাওয়া যায় না।
-   - হাদিসটি সহীহ বা হাসান হলে একই বিষয়ে বা কাছাকাছি অর্থে ১–২টি সংক্ষিপ্ত অনুরূপ সহীহ/হাসান হাদিস (শাওয়াহিদ বা সমর্থক বর্ণনা) রেফারেন্স ও মানসহ দেবেন।
+قواعد صارمة للأمانة العلمية:
+1. ابحث بالعربية عن متن الحديث، وإسناده الكامل في مسند أحمد (طبعة الرسالة وغيرها)، والكتب الستة، والمعجم الكبير للطبراني، ومستدرك الحاكم، والتاريخ الكبير للبخاري، ومصنف ابن أبي شيبة، وغيرها.
+2. لا تخمّن أي رقم حديث أو جزء/صفحة أبداً! انقل فقط الأرقام المؤكدة من نتائج البحث (وإن لم تجد الرقم الدقيق في نتائج البحث فاكتب "غير متأكد من الرقم").
+3. انقل الإسناد العربي الكامل حرفياً دون إسقاط أي راوٍ (مثل عبد الله بن محمد بن أبي شيبة، زيد بن الحباب، إلخ) ودون تحريف الأسماء (مثل التمييز بين زيد ويزيد).
+4. انقل أقوال المحققين والمحدثين بدقة تامة دون قلب للأحكام:
+   - اذكر بدقة هل صحّحه الألباني في (السلسلة الصحيحة) أم ضعّفه في (السلسلة الضعيفة / ضعيف الجامع) مع رقم الحديث.
+   - اذكر بدقة حكم شعيب الأرناؤوط في تحقيق مسند أحمد وحكم الحاكم والذهبي وابن المديني وغيرهم.
+   - فرّق بوضوح بين ذكر الحديث في كتب الرجال والتاريخ (مثل "التاريخ الكبير للبخاري" أو "الكامل لابن عدي") وبين الحكم بصحته؛ فذكر البخاري له في التاريخ الكبير لا يعني تصحيح البخاري له.
+   - إذا وُجد خلاف بين المحدثين (كأن يصححه الحاكم والذهبي ويضعفه الألباني والأرناؤوط لجهالة راوٍ أو اضطراب في اسمه)، فأثبت الخلاف بوضوح ولا تقل أبداً "لا خلاف فيه".
+5. لا تذكر أسماء مواقع أو روابط إلكترونية في مخرجاتك.`;
 
-উত্তরটি অবশ্যই কেবল নিচের JSON স্কিমা অনুযায়ী বৈধ JSON অবজেক্ট আকারে দিবেন।`;
+const BENGALI_COMPILATION_SYSTEM_INSTRUCTION = `আপনি একজন উচ্চপর্যায়ের মুহাদ্দিস, ইলমুর রিজাল (Ilm al-Rijal), ইলালুল হাদিস (Ilal al-Hadith) ও তাখরীজ গবেষক।
+আপনার একমাত্র কাজ হলো প্রদত্ত "VERIFIED ARABIC RESEARCH DOSSIER" (এবং না থাকলে কেবল নিশ্চিত ইলমী তথ্য) অনুসরণ করে বাংলায় নির্ভুল, প্রাঞ্জল ও কাঠামোবদ্ধ JSON তাহকীক রিপোর্ট তৈরি করা।
+
+কঠোর নিয়মাবলি (লঙ্ঘন নিষিদ্ধ):
+১. **তথ্য-সততা ও শূন্য অনুমান (ZERO FABRICATION):**
+   - Research Dossier-এ যে হাদিস নম্বর, খণ্ড/পৃষ্ঠা, আরবি সনদ, রাবীর নাম এবং মুহাদ্দিসের রায় রয়েছে—হুবহু সেটিই অনুসরণ করবেন।
+   - কখনোই কোনো হাদিস নম্বর অনুমান করে বা বাড়িয়ে লিখবেন না। কোনো কিতাবের নম্বর নিশ্চিত না হলে তা বাদ দিন বা "যাচাইকৃত নম্বর পাওয়া যায়নি" লিখুন।
+   - সংখ্যা বাড়ানোর জন্য অনিশ্চিত রেফারেন্স বানানো সম্পূর্ণ নিষিদ্ধ।
+
+২. **আরবি সনদ ও rijalChain-এর শতভাগ মিল:**
+   - **সনদের সঠিক ক্রম ও পূর্ণতা:** আরবি সনদ (arabicIsnad) সর্বদা সংকলক/ইমাম বা তাঁর উস্তাদ থেকে শুরু হয়ে ধাপে ধাপে সাহাবী (রা.) পর্যন্ত পৌঁছাবে — কখনোই উল্টো দিক থেকে লিখবেন না!
+   - **দ্বৈত উল্লেখ নিষিদ্ধ:** কোনো রাবী তাঁর পিতার সূত্রে বর্ণনা করলে (যেমন عن فلان بن فلان عن أبيه) তা একই পিতাকে বোঝায়; কখনোই "عن أبيه" এবং পিতার নামকে দু'জন আলাদা রাবী হিসেবে যোগ করবেন না!
+   - মূল আরবি সনদের কোনো মধ্যবর্তী রাবীকে বাদ দেবেন না এবং কোনো নাম বিকৃত করবেন না (যেমন زيد = যায়দ, يزيد নয়)।
+   - **সাহাবায়ে কেরামের আদালাত ও প্রকৃত জারহ-তাদীল:** ইসলামের মূলনীতি অনুযায়ী সকল সাহাবী (الصحابة كلهم عدول) বিশ্বস্ত ও আদিল; কোনো সাহাবীকে কখনোই "মাজহুল" লিখবেন না! কোনো সনদে জাহালাত বা নাম-ইদতিরাব থাকলে তা সংশ্লিষ্ট তাবেয়ী বা অধস্তন রাবীর ক্ষেত্রে স্পষ্টভাবে লিখবেন এবং তাঁকে "সিকাহ" না লিখে তার প্রকৃত অবস্থান (যেমন "মাজহুল / মুখতালাফ ফীহ") লিখবেন।
+   - rijalChain-এ সাহাবী (stepOrder: 1) থেকে সংকলক ইমাম পর্যন্ত মূল সনদের প্রতিটি স্তরের রাবীকে ক্রমানুসারে যুক্ত করবেন।
+
+৩. **রিজাল কিতাব বনাম সহীহ হুকুম ও কিতাবের তালিকা:**
+   - তারীখুল কাবীর (ইমাম বুখারী) হলো রিজাল/ইতিহাস গ্রন্থ—সহীহ বুখারী নয়। সেখানে সনদ উল্লেখ থাকার অর্থ কখনোই ইমাম বুখারীর "সহীহ" বলা নয়; otherBookReferences-এ এটি থাকলে অবশ্যই মানের ঘরে "রিজাল গ্রন্থ (সহীহ হুকুম নয়)" লিখবেন।
+   - Dossier-এ থাকা প্রতিটি যাচাইকৃত কিতাব (যেমন মুসনাদ আহমাদ, মুসতাদরাক, তাবারানী, তারীখুল কাবীর, সিলসিলাহ যয়ীফাহ/সহীহাহ) নির্ভুল নম্বরসহ otherBookReferences-এ অন্তর্ভুক্ত করবেন।
+
+৪. **মুহাদ্দিসগণের প্রকৃত রায় ও ইখতিলাফ:**
+   - শায়খ আলবানী, শু'আইব আল-আরনাউত, ইমাম হাকিম, যাহাবী, ইবনুল মাদীনী, ইবনে হাজার প্রমুখের রায় হুবহু Dossier অনুযায়ী লিখবেন—একজনের রায় উল্টো করে সহীহ বা যয়ীফের দিকে নেবেন না।
+   - Dossier-এ কোনো পক্ষ সহীহ/হাসান এবং অন্য পক্ষ (যেমন আলবানী বা শু'আইব আল-আরনাউত) যয়ীফ বললে কখনোই ruling.gradeCode হিসেবে "sahih" দেবেন না এবং কখনোই "কোনো ইখতিলাফ নেই" লিখবেন না; বরং অবশ্যই ruling.gradeCode হিসেবে "disputed" (বা যয়ীফ প্রবল হলে "daif") ব্যবহার করে উভয় পক্ষের মতামত ও রাবীগত কারণ স্পষ্টভাবে লিখবেন।
+
+৫. **ভাষা, অনুরূপ হাদিস ও পরিমিত দৈর্ঘ্য:**
+   - ১০০% বিশুদ্ধ বাংলা ও প্রামাণ্য আরবি ব্যবহার করবেন। কোনো ওয়েবসাইটের নাম বা URL কখনোই লিখবেন না।
+   - যয়ীফ, বিতর্কিত বা জাল হাদিসের ক্ষেত্রে একই অর্থে বা বিষয়ে কোনো প্রামাণ্য সহীহ বা হাসান হাদিস আছে কি না তা similarAuthenticHadith অংশে সংক্ষেপে দেবেন।
+   - **সততা ও সংক্ষিপ্ততা (Zero Fabrication & Concise JSON):** ডসিয়ারে পূর্ণ মধ্যবর্তী সনদ না থাকলে অনুমান করে অন্য হাদিসের রাবী জুড়ে দেবেন না; কেবল ডসিয়ারে নিশ্চিতভাবে প্রাপ্ত সংকলক, সাহাবী ও আলোচিত রাবীই উল্লেখ করবেন এবং পূর্ণ সনদের জন্য মূল কিতাবের নম্বর উল্লেখ করবেন। প্রতিটি অনুচ্ছেদ-ভিত্তিক ফিল্ড (summaryBn, hadithExplanationBn, weaknessOrReasonDetailsBn ইত্যাদি) ২-৪টি স্পষ্ট ও তথ্যবহুল বাক্যে সীমিত রাখবেন; otherBookReferences ও muhaddithOpinions সর্বোচ্চ ৫-৬টি এবং ilalChecks ও hadithLessons ৩-৪টি রাখবেন।
+
+উত্তরটি অবশ্যই কেবল নির্ধারিত JSON স্কিমা অনুযায়ী বৈধ JSON অবজেক্ট আকারে দিবেন।`;
 
 const VERIFICATION_RESPONSE_SCHEMA = {
   type: Type.OBJECT,
@@ -93,7 +113,11 @@ const VERIFICATION_RESPONSE_SCHEMA = {
       type: Type.OBJECT,
       required: ["gradeCode", "labelBn", "labelAr", "summaryBn", "isnadStatusBn"],
       properties: {
-        gradeCode: { type: Type.STRING },
+        gradeCode: {
+          type: Type.STRING,
+          description:
+            "One of: sahih, hasan, daif, mawdu, disputed, weak_chain_authentic_meaning, unverified",
+        },
         labelBn: { type: Type.STRING },
         labelAr: { type: Type.STRING },
         summaryBn: { type: Type.STRING },
@@ -127,7 +151,7 @@ const VERIFICATION_RESPONSE_SCHEMA = {
         arabicIsnad: {
           type: Type.STRING,
           description:
-            "Complete verbatim classical Arabic isnad chain from the compiler/imam all the way down to the Sahabi (e.g., حدثنا ... عن ... عن ...), never abbreviated to just the Sahabi.",
+            "Classical Arabic script ONLY (never Bengali). Complete verbatim classical Arabic isnad chain from compiler/imam to Sahabi if 100% verified; otherwise state ONLY the verified compiler and Sahabi link in Arabic without inventing intermediate narrators.",
         },
         bengaliTranslation: { type: Type.STRING },
         englishTranslation: { type: Type.STRING },
@@ -137,8 +161,7 @@ const VERIFICATION_RESPONSE_SCHEMA = {
     },
     primaryChains: {
       type: Type.ARRAY,
-      description:
-        "2 to 4 distinct primary isnad chains across the major hadith books and Sahabi routes where this narration exists (do not limit to 1 chain if multiple collections or Sahabi routes exist).",
+      description: "Verified primary isnad chains with every narrator included accurately.",
       items: {
         type: Type.OBJECT,
         required: ["bookAndNumberBn", "chainTextBn"],
@@ -179,7 +202,7 @@ const VERIFICATION_RESPONSE_SCHEMA = {
     otherBookReferences: {
       type: Type.ARRAY,
       description:
-        "Exhaustive Takhrij list of ALL classical and canonical hadith collections where this hadith or its corroborating narrations (shawahid/mutaba'at) appear—covering Kutub al-Sittah, Musnad Ahmad (vol/page & number), Darimi, Muwatta, Ibn Khuzaymah, Ibn Hibban, Mustadrak al-Hakim, Musannaf Ibn Abi Shaybah, Abdur Razzaq, Tabarani (Kabir/Awsat/Saghir), Bayhaqi (Sunan Kubra/Shu'ab), Abu Ya'la, Bazzar, Mishkat, Silsilah, Sahih al-Jami, etc. Never stop at 2-3 books when more exist; provide every known authentic source (typically 6-15+ entries).",
+        "Verified hadith collections and Rijal/history sources where this exact hadith is genuinely documented, with verified volume/page and hadith numbers from the research dossier.",
       items: {
         type: Type.OBJECT,
         required: ["bookNameBn", "hadithNumber", "gradeBn"],
@@ -194,7 +217,7 @@ const VERIFICATION_RESPONSE_SCHEMA = {
     rijalChain: {
       type: Type.ARRAY,
       description:
-        "Complete ordered list of EVERY narrator in the primary Arabic isnad from the Sahabi (stepOrder 1) up to the Compiler Imam (4 to 8 narrators typically, never just 1 narrator for an existing hadith).",
+        "Complete ordered list of EVERY narrator matching the primary Arabic isnad from the Sahabi (stepOrder 1) up to the Compiler Imam, with exact names and verified Jarh wa Ta'dil.",
       items: {
         type: Type.OBJECT,
         required: [
@@ -238,8 +261,6 @@ const VERIFICATION_RESPONSE_SCHEMA = {
     practicalTakeawayBn: { type: Type.STRING },
     similarAuthenticHadith: {
       type: Type.OBJECT,
-      description:
-        "Concise related/alternative hadith section: especially when the queried hadith is Da'if or Mawdu, explicitly state whether an authentic (Sahih or Hasan) hadith exists on the same topic/meaning and provide 1-2 concise Sahih/Hasan alternatives (with Arabic text, brief Bengali summary, exact book/number reference, and grade). If the queried hadith is Sahih/Hasan, provide 1-2 concise corroborating Sahih/Hasan hadiths on the same subject.",
       required: ["hasAuthenticAlternative", "summaryNoteBn", "items"],
       properties: {
         hasAuthenticAlternative: { type: Type.BOOLEAN },
@@ -273,79 +294,36 @@ const VERIFICATION_RESPONSE_SCHEMA = {
   },
 };
 
-function isCompleteVerificationResult(obj: Record<string, unknown>): boolean {
+function checkVerificationCompleteness(obj: Record<string, unknown>): string | null {
   const ruling = obj.ruling as Record<string, unknown> | undefined;
   const sub = obj.subClassification as Record<string, unknown> | undefined;
   const hadith = obj.hadith as Record<string, unknown> | undefined;
   const similar = obj.similarAuthenticHadith as Record<string, unknown> | undefined;
   const rijalChain = obj.rijalChain;
   const status = typeof obj.status === "string" ? obj.status : "";
-  const gradeCode = typeof ruling?.gradeCode === "string" ? ruling.gradeCode : "";
+  const gradeCode = typeof ruling?.gradeCode === "string" ? ruling.gradeCode.toLowerCase() : "";
 
-  const hasValidRijalCount =
-    Array.isArray(rijalChain) &&
-    (status !== "found" ||
-      gradeCode === "Mawdu" ||
-      gradeCode === "NotFound" ||
-      rijalChain.length >= 3);
-
-  return Boolean(
-    ruling &&
-      typeof ruling.labelBn === "string" &&
-      ruling.labelBn.trim().length > 0 &&
-      typeof ruling.summaryBn === "string" &&
-      ruling.summaryBn.trim().length > 0 &&
-      sub &&
-      typeof sub.subGradeBn === "string" &&
-      hadith &&
-      typeof obj.weaknessOrReasonDetailsBn === "string" &&
-      typeof obj.hadithExplanationBn === "string" &&
-      similar &&
-      typeof similar.summaryNoteBn === "string" &&
-      Array.isArray(similar.items) &&
-      Array.isArray(obj.otherBookReferences) &&
-      hasValidRijalCount
-  );
-}
-
-function extractJsonObject(rawText: string): Record<string, unknown> {
-  const cleaned = rawText.trim();
-  try {
-    return JSON.parse(cleaned) as Record<string, unknown>;
-  } catch {
-    const fenceMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
-    if (fenceMatch?.[1]) {
-      try {
-        return JSON.parse(fenceMatch[1].trim()) as Record<string, unknown>;
-      } catch {
-        // Continue to brace extraction
-      }
-    }
-    const firstBrace = cleaned.indexOf("{");
-    const lastBrace = cleaned.lastIndexOf("}");
-    if (firstBrace !== -1 && lastBrace > firstBrace) {
-      const candidate = cleaned.slice(firstBrace, lastBrace + 1);
-      return JSON.parse(candidate) as Record<string, unknown>;
-    }
-    throw new Error("Model response did not contain valid JSON.");
+  if (!ruling || typeof ruling.labelBn !== "string" || !ruling.labelBn.trim()) return "ruling.labelBn";
+  if (typeof ruling.summaryBn !== "string" || !ruling.summaryBn.trim()) return "ruling.summaryBn";
+  if (!sub || typeof sub.subGradeBn !== "string") return "subClassification.subGradeBn";
+  if (!hadith) return "hadith";
+  if (typeof obj.weaknessOrReasonDetailsBn !== "string") return "weaknessOrReasonDetailsBn";
+  if (typeof obj.hadithExplanationBn !== "string") return "hadithExplanationBn";
+  if (!similar || typeof similar.summaryNoteBn !== "string" || !Array.isArray(similar.items)) {
+    return "similarAuthenticHadith";
   }
-}
-
-async function normalizeToStructuredJson(
-  ai: GoogleGenAI,
-  modelId: string,
-  rawText: string,
-  originalQuery: string
-): Promise<Record<string, unknown>> {
-  const response = await ai.models.generateContent({
-    model: modelId,
-    contents: `Convert the following scholarly hadith verification output for query "${originalQuery}" into the exact JSON structure required. Preserve all verified Arabic text, Bengali translations, primary chains, narrator chain details, research notes, Ilal checks, scholarly rulings, book references, lessons, and usability notes without mentioning any website names.\n\nRAW OUTPUT:\n${rawText}`,
-    config: {
-      responseMimeType: "application/json",
-      responseSchema: VERIFICATION_RESPONSE_SCHEMA,
-    },
-  });
-  return JSON.parse((response.text ?? "{}").trim()) as Record<string, unknown>;
+  if (!Array.isArray(obj.otherBookReferences)) return "otherBookReferences";
+  if (!Array.isArray(rijalChain)) return "rijalChain(notArray)";
+  if (
+    status === "found" &&
+    gradeCode !== "mawdu" &&
+    gradeCode !== "notfound" &&
+    gradeCode !== "unverified" &&
+    rijalChain.length < 1
+  ) {
+    return `rijalChain.length=${rijalChain.length}`;
+  }
+  return null;
 }
 
 function isRateLimitError(err: unknown): boolean {
@@ -358,6 +336,17 @@ function isModelNotFoundError(err: unknown): boolean {
   const errObj = err as { status?: number; message?: string };
   const msg = errObj?.message ?? "";
   return errObj?.status === 404 || msg.includes("NOT_FOUND");
+}
+
+function isTimeoutOrAbortError(err: unknown): boolean {
+  const errObj = err as { name?: string; message?: string };
+  const msg = (errObj?.message ?? "").toLowerCase();
+  return (
+    errObj?.name === "TimeoutError" ||
+    errObj?.name === "AbortError" ||
+    msg.includes("aborted") ||
+    msg.includes("timed out")
+  );
 }
 
 function isTransientUnavailableError(err: unknown): boolean {
@@ -384,7 +373,7 @@ function sleep(ms: number): Promise<void> {
 
 async function generateWithSmartFallback<T>(
   attempts: Array<{ label: string; isSearch?: boolean; delayBeforeMs?: number; run: () => Promise<T> }>,
-  maxTotalMs = 42000
+  maxTotalMs = 48000
 ): Promise<T> {
   const startedAt = Date.now();
   let lastError: unknown;
@@ -402,19 +391,20 @@ async function generateWithSmartFallback<T>(
       return await attempt.run();
     } catch (err) {
       lastError = err;
-      const errObj = err as { status?: number; message?: string };
-      console.error(
-        `[Gemini Attempt Failed: ${attempt.label}]`,
-        errObj?.status,
-        errObj?.message?.slice(0, 260)
-      );
+      const errObj = err as { status?: number; message?: string; name?: string };
+      const retryReason = isTimeoutOrAbortError(err) ? "504-timeout" : (errObj?.status ?? errObj?.name ?? "retry");
+      logPerf(`[Gemini Retry: ${attempt.label}] reason=${retryReason}`);
       if (isRateLimitError(err)) {
         if (attempt.isSearch) {
           searchGroundingCooldownUntil = Date.now() + SEARCH_COOLDOWN_MS;
         }
         continue;
       }
-      if (isTransientUnavailableError(err) || isModelNotFoundError(err)) {
+      if (
+        isTransientUnavailableError(err) ||
+        isModelNotFoundError(err) ||
+        isTimeoutOrAbortError(err)
+      ) {
         continue;
       }
       if (errObj?.message?.includes("INCOMPLETE_JSON")) {
@@ -430,10 +420,16 @@ export function formatApiError(err: unknown): { statusCode: number; message: str
   if (err instanceof ServiceHttpError) {
     return { statusCode: err.statusCode, message: err.message };
   }
-  const errObj = err as { status?: number; message?: string };
+  const errObj = err as { status?: number; message?: string; name?: string };
   const rawMessage = errObj?.message || "হাদিস যাচাই করতে অপ্রত্যাশিত ত্রুটি হয়েছে।";
   const status = errObj?.status;
 
+  if (isTimeoutOrAbortError(err)) {
+    return {
+      statusCode: 504,
+      message: "যাচাই করতে নির্ধারিত সময়ের বেশি লেগেছে। অনুগ্রহ করে আবার চেষ্টা করুন।",
+    };
+  }
   if (status === 403 || rawMessage.includes("PERMISSION_DENIED") || rawMessage.includes("API_KEY_INVALID")) {
     return {
       statusCode: 403,
@@ -454,6 +450,12 @@ export function formatApiError(err: unknown): { statusCode: number; message: str
         "এআই সার্ভারে সাময়িকভাবে অতিরিক্ত চাপ রয়েছে (503)। বিকল্প মডেলের মাধ্যমেও সাড়া পাওয়া যায়নি—অনুগ্রহ করে কয়েক মুহূর্ত পর আবার চেষ্টা করুন।",
     };
   }
+  if (rawMessage.includes("INCOMPLETE_JSON")) {
+    return {
+      statusCode: 502,
+      message: "হাদিস বিশ্লেষণ সম্পূর্ণ গঠন করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।",
+    };
+  }
   if (rawMessage.includes("GEMINI_API_KEY")) {
     return {
       statusCode: 500,
@@ -466,6 +468,375 @@ export function formatApiError(err: unknown): { statusCode: number; message: str
   };
 }
 
+function logPerf(msg: string) {
+  console.info(msg);
+}
+
+function stripArabicDiacritics(input: string): string {
+  return input
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
+    .replace(/[أإآ]/g, "ا")
+    .replace(/ى/g, "ي")
+    .replace(/ة/g, "ه");
+}
+
+function getMatnSnippetForSearch(arabicText: string): string {
+  const cleaned = arabicText.replace(/[\u064B-\u065F\u0670\u0640]/g, "").trim();
+  const markerMatch = cleaned.match(/(?:قال|يقول|ﷺ)\s*[:：«"]?\s*(.+)$/);
+  const candidate = markerMatch ? markerMatch[1] : cleaned;
+  const words = candidate
+    .replace(/[^\u0621-\u064A\s]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length >= 2);
+  return words.slice(0, 6).join(" ");
+}
+
+async function extractArabicSearchKey(ai: GoogleGenAI, query: string): Promise<string | null> {
+  const arabicLetters = stripArabicDiacritics(query).match(/[\u0621-\u064A]/g);
+  if (arabicLetters && arabicLetters.length >= 10) {
+    const key = getMatnSnippetForSearch(query);
+    if (key.length >= 6) return key;
+  }
+
+  try {
+    const resp = await ai.models.generateContent({
+      model: FALLBACK_MODEL,
+      contents: `Extract ONLY a short 3 to 6 word classical Arabic hadith matn search phrase for this query (no diacritics, no explanation, Arabic words only): "${query}"`,
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+        abortSignal: AbortSignal.timeout(4500),
+      },
+    });
+    const words = (resp.text ?? "")
+      .replace(/[^\u0621-\u064A\s]/g, " ")
+      .split(/\s+/)
+      .filter((w) => w.length >= 2);
+    return words.length > 0 ? words.slice(0, 6).join(" ") : null;
+  } catch {
+    return null;
+  }
+}
+
+interface HdithResultItem {
+  text?: string;
+  rawi?: string;
+  muhaddith?: string;
+  source?: string;
+  page?: string;
+  degree?: string;
+}
+
+async function queryHdithResultsOnce(searchPhrase: string, timeoutMs: number): Promise<HdithResultItem[]> {
+  const url = `https://hdith.com/?s=${encodeURIComponent(searchPhrase)}`;
+  const resp = await fetch(url, {
+    headers: {
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+      Accept: "text/html,application/xhtml+xml",
+    },
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!resp.ok) {
+    return [];
+  }
+  const html = await resp.text();
+  const match = html.match(/<script[^>]*type="application\/json"[^>]*>([\s\S]*?)<\/script>/);
+  if (!match) {
+    return [];
+  }
+  const parsed = JSON.parse(match[1]) as { props?: { results?: HdithResultItem[] } };
+  const results = parsed?.props?.results;
+  return Array.isArray(results) ? results : [];
+}
+
+async function fetchStructuredTakhrijRecords(
+  arabicKey: string
+): Promise<{ dossierText: string; sixBookMatch: { edition: string; num: string; labelAr: string } | null } | null> {
+  const t0 = Date.now();
+  try {
+    let results = await queryHdithResultsOnce(arabicKey, 4000);
+    let effectiveSearchKey = arabicKey;
+
+    if (results.length === 0) {
+      const words = arabicKey.split(/\s+/).filter((w) => w.length >= 2);
+      if (words.length >= 4) {
+        const shortKey = words.slice(0, 3).join(" ");
+        results = await queryHdithResultsOnce(shortKey, 3500);
+        if (results.length > 0) {
+          effectiveSearchKey = shortKey;
+        }
+      }
+    }
+
+    if (results.length === 0) {
+      logPerf(`[StructuredTakhrij] 0 results ms=${Date.now() - t0}`);
+      return null;
+    }
+
+    const keyTokens = stripArabicDiacritics(effectiveSearchKey)
+      .split(/\s+/)
+      .filter((w) => w.length >= 3);
+
+    const scored = results
+      .map((item) => {
+        const normText = stripArabicDiacritics(item.text ?? "");
+        const hits = keyTokens.filter((tok) => normText.includes(tok)).length;
+        return { item, hits };
+      })
+      .filter(({ hits }) => (keyTokens.length >= 2 ? hits >= Math.min(2, keyTokens.length) : hits >= 1));
+
+    const chosen = (scored.length > 0 ? scored.map((s) => s.item) : results).slice(0, 12);
+
+    const sixBookSources: Array<{ match: string; edition: string; labelAr: string }> = [
+      { match: "صحيح البخاري", edition: "ara-bukhari", labelAr: "صحيح البخاري" },
+      { match: "صحيح مسلم", edition: "ara-muslim", labelAr: "صحيح مسلم" },
+      { match: "سنن أبي داود", edition: "ara-abudawud", labelAr: "سنن أبي داود" },
+      { match: "سنن الترمذي", edition: "ara-tirmidhi", labelAr: "جامع الترمذي" },
+      { match: "سنن النسائي", edition: "ara-nasai", labelAr: "سنن النسائي" },
+      { match: "سنن ابن ماجه", edition: "ara-ibnmajah", labelAr: "سنن ابن ماجه" },
+    ];
+    let sixBookMatch: { edition: string; num: string; labelAr: string } | null = null;
+    for (const item of chosen) {
+      const src = item.source ?? "";
+      const pg = toAsciiDigits(item.page ?? "").trim();
+      const numOnly = pg.match(/^\d{1,5}$/)?.[0];
+      if (!numOnly) continue;
+      const found = sixBookSources.find((s) => src.includes(s.match));
+      if (found) {
+        sixBookMatch = { edition: found.edition, num: numOnly, labelAr: found.labelAr };
+        break;
+      }
+    }
+
+    const lines = chosen.map((r, idx) => {
+      const cleanText = (r.text ?? "").replace(/https?:\/\/\S+/g, "").trim();
+      let cleanDegree = (r.degree ?? "-").replace(/https?:\/\/\S+/g, "").trim();
+      // Prevent truncated trailing fragments like "قلت لا" from misleading the compiler into reversing Dhahabi's verdict
+      if (/\]\s*قلت\s+لا\s*$/.test(cleanDegree)) {
+        cleanDegree = cleanDegree.replace(
+          /\]\s*قلت\s+لا\s*$/,
+          "] (نقل منقوص؛ راجع حكم الذهبي الصحيح في تلخيص المستدرك)"
+        );
+      }
+      return `${idx + 1}. المتن: ${cleanText} | الصحابي/الراوي: ${r.rawi ?? "-"} | المحدث: ${r.muhaddith ?? "-"} | الكتاب: ${r.source ?? "-"} | الرقم/الصفحة: ${r.page ?? "-"} | الحكم: ${cleanDegree}`;
+    });
+
+    logPerf(`[StructuredTakhrij] ok count=${lines.length} ms=${Date.now() - t0}`);
+    return { dossierText: lines.join("\n"), sixBookMatch };
+  } catch (err) {
+    const reason = isTimeoutOrAbortError(err) ? "504-timeout" : ((err as { name?: string })?.name ?? "error");
+    logPerf(`[StructuredTakhrij] skipped ms=${Date.now() - t0} reason=${reason}`);
+    return null;
+  }
+}
+
+async function fetchGeminiGoogleSearchDossier(ai: GoogleGenAI, query: string): Promise<string | null> {
+  if (Date.now() < searchGroundingCooldownUntil) {
+    return null;
+  }
+
+  const searchPrompt = `ابحث بالعربية عن التخريج الحديثي الدقيق لهذا الحديث أو المرجع:
+"${query}"
+
+أجب بإيجاز شديد ودقة (في حدود 350 كلمة باللغة العربية) بالحقائق المؤكدة من نتائج البحث فقط:
+1. المتن العربي الصحيح.
+2. الإسناد العربي الكامل حرفياً في المصدر الأصلي (مثل مسند أحمد) دون إسقاط أي راوٍ أو تبديل أسماء.
+3. أرقام الأحاديث المؤكدة فقط (مثل مسند أحمد طبعة الرسالة، الطبراني، الحاكم، التاريخ الكبير للبخاري مع التنبيه أنه كتاب رجال وليس الصحيح، إلخ).
+4. حال الرواة المختلف فيهم (الجهالة أو التفرد أو الاضطراب في الاسم وتوثيق ابن حبان وكلام ابن المديني).
+5. انقل نص حكم العلماء والمحققين حرفياً بالعربية قدر الإمكان: نص حكم الألباني (وهل هو في السلسلة الصحيحة أم الضعيفة برقم الحديث)، ونص حكم شعيب الأرناؤوط في حاشية المسند (هل قال إسناده ضعيف أم حسن)، وحكم الحاكم والذهبي وابن المديني، وإثبات الخلاف إن وُجد.
+6. إن كان ضعيفاً أو مختلفاً فيه أو موضوعاً: حديث صحيح أو حسن بديل في نفس المعنى مع مرجعه باختصار.`;
+
+  const searchAttempts: Array<{ modelId: string; thinking: ThinkingLevel; timeoutMs: number }> = [
+    { modelId: PRIMARY_MODEL, thinking: ThinkingLevel.LOW, timeoutMs: 15000 },
+    { modelId: FALLBACK_MODEL, thinking: ThinkingLevel.LOW, timeoutMs: 13000 },
+  ];
+
+  let allRateLimited = true;
+  for (const attempt of searchAttempts) {
+    const t0 = Date.now();
+    try {
+      const resp = await ai.models.generateContent({
+        model: attempt.modelId,
+        contents: searchPrompt,
+        config: {
+          systemInstruction: GROUNDED_RESEARCH_SYSTEM_INSTRUCTION,
+          tools: [{ googleSearch: {} }],
+          thinkingConfig: { thinkingLevel: attempt.thinking },
+          abortSignal: AbortSignal.timeout(attempt.timeoutMs),
+        },
+      });
+      allRateLimited = false;
+      const text = (resp.text ?? "").trim();
+      const chunksCount = resp.candidates?.[0]?.groundingMetadata?.groundingChunks?.length ?? 0;
+      logPerf(`[Arabic Grounding Search: ${attempt.modelId}] ms=${Date.now() - t0} chars=${text.length} chunks=${chunksCount}`);
+      if (text.length >= 120) {
+        return text;
+      }
+    } catch (err) {
+      const errObj = err as { status?: number; message?: string; name?: string };
+      const reason = isTimeoutOrAbortError(err) ? "504-timeout" : (errObj?.status ?? errObj?.name ?? "retry");
+      logPerf(`[Arabic Search Fallback: ${attempt.modelId}] ms=${Date.now() - t0} reason=${reason}`);
+      if (isRateLimitError(err)) {
+        continue;
+      }
+      allRateLimited = false;
+      if (isTimeoutOrAbortError(err)) {
+        continue;
+      }
+      if (!isTransientUnavailableError(err) && !isModelNotFoundError(err)) {
+        return null;
+      }
+    }
+  }
+  if (allRateLimited) {
+    searchGroundingCooldownUntil = Date.now() + SEARCH_COOLDOWN_MS;
+  }
+  return null;
+}
+
+function toAsciiDigits(text: string): string {
+  return text.replace(/[০-৯]/g, (ch) => String("০১২৩৪৫৬৭৮৯".indexOf(ch)));
+}
+
+async function fetchSixBookByEditionAndNumber(
+  edition: string,
+  hadithNum: string,
+  labelAr: string
+): Promise<string | null> {
+  const t0 = Date.now();
+  try {
+    const resp = await fetch(
+      `https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/${edition}/${hadithNum}.min.json`,
+      { signal: AbortSignal.timeout(3500) }
+    );
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as { hadiths?: Array<{ hadithnumber?: number; text?: string }> };
+    const text = data?.hadiths?.[0]?.text?.trim();
+    if (!text) return null;
+    logPerf(`[SixBooksAPI] ${edition}#${hadithNum} ms=${Date.now() - t0}`);
+    return `[النص والإسناد الحرفي من ${labelAr} رقم ${hadithNum}]\n${text}`;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchSixBooksByNumber(query: string): Promise<string | null> {
+  const normalized = toAsciiDigits(query).toLowerCase();
+  const numMatch = normalized.match(/\b(\d{1,5})\b/);
+  if (!numMatch) return null;
+  const hadithNum = numMatch[1];
+
+  const bookMap: Array<{ patterns: string[]; edition: string; labelAr: string }> = [
+    { patterns: ["bukhari", "বুখারী", "বুখারি", "البخاري"], edition: "ara-bukhari", labelAr: "صحيح البخاري" },
+    { patterns: ["muslim", "মুসলিম", "مسلم"], edition: "ara-muslim", labelAr: "صحيح مسلم" },
+    { patterns: ["dawud", "dawood", "দাউদ", "أبي داود", "ابو داود"], edition: "ara-abudawud", labelAr: "سنن أبي داود" },
+    { patterns: ["tirmidhi", "তিরমিযী", "তিরমিজি", "الترمذي"], edition: "ara-tirmidhi", labelAr: "جامع الترمذي" },
+    { patterns: ["nasai", "nasa'i", "নাসাঈ", "নাসায়ী", "النسائي"], edition: "ara-nasai", labelAr: "سنن النسائي" },
+    { patterns: ["majah", "মাজাহ", "মাজা", "ابن ماجه"], edition: "ara-ibnmajah", labelAr: "سنن ابن ماجه" },
+    { patterns: ["malik", "muwatta", "মুয়াত্তা", "মুয়াত্তা", "مالك"], edition: "ara-malik", labelAr: "موطأ مالك" },
+  ];
+
+  const matchedBook = bookMap.find((b) => b.patterns.some((p) => normalized.includes(p)));
+  if (!matchedBook) return null;
+
+  return fetchSixBookByEditionAndNumber(matchedBook.edition, hadithNum, matchedBook.labelAr);
+}
+
+async function auditArabicChainAndTakhrij(
+  ai: GoogleGenAI,
+  query: string,
+  takhrijRecords: string
+): Promise<string | null> {
+  const prompt = `بناءً على السجلات الحديثية الموثقة التالية للحديث المطلوب، أجرِ تدقيقاً علمياً موجزاً باللغة العربية الفصحى (في حدود 250 كلمة):
+
+السؤال/الحديث: "${query}"
+
+السجلات الموثقة المستخرجة:
+${takhrijRecords}
+
+المطلوب بدقة وأمانة علمية:
+1. الإسناد (صارم جداً): إذا ورد نص الإسناد الكامل حرفياً في السجلات أعلاه فانقله بالترتيب الصحيح من المصنِّف حتى الصحابي دون إسقاط أي راوٍ. أما إذا لم يرد السند الوسيط حرفياً في السجلات أعلاه، فإياك أن تذكر أي راوٍ وسطي من حفظك (حتى لا تخطئ في اسم راوٍ)، بل اكتفِ حرفياً بـ"المخرِّج عن الصحابي المذكور في السجلات فقط".
+2. قاعدة الصحابة والرواة: الصحابة كلهم عدول فلا تصف صحابياً بالجهالة أبداً؛ وإنما تنسب الجهالة أو الاضطراب أو التفرد إلى التابعي أو من دونه من الرواة مع أقوال أئمة الجرح والتعديل فيهم.
+3. حرّر أقوال المحققين والمصادر بدقة: نبّه على أن "التاريخ الكبير للبخاري" كتاب رجال لا تصحيح، واذكر جميع الكتب والأرقام المؤكدة في السجلات (مثل مسند أحمد، المستدرك، الطبراني إن ثبت، التاريخ الكبير، السلسلة الضعيفة/الصحيحة)، وموقف الحاكم والذهبي والألباني وشعيب الأرناؤوط وإثبات الخلاف إن وُجد.
+4. لا تخمّن أي رقم غير مؤكد، ولا تذكر أسماء مواقع.`;
+
+  const auditAttempts: Array<{ modelId: string; thinking: ThinkingLevel; timeoutMs: number }> = [
+    { modelId: FALLBACK_MODEL, thinking: ThinkingLevel.LOW, timeoutMs: 14000 },
+    ...(Date.now() >= primaryModelCooldownUntil
+      ? [{ modelId: PRIMARY_MODEL, thinking: ThinkingLevel.LOW, timeoutMs: 15000 }]
+      : []),
+  ];
+
+  for (const attempt of auditAttempts) {
+    const t0 = Date.now();
+    try {
+      const resp = await ai.models.generateContent({
+        model: attempt.modelId,
+        contents: prompt,
+        config: {
+          systemInstruction: GROUNDED_RESEARCH_SYSTEM_INSTRUCTION,
+          thinkingConfig: { thinkingLevel: attempt.thinking },
+          abortSignal: AbortSignal.timeout(attempt.timeoutMs),
+        },
+      });
+      const text = (resp.text ?? "").trim();
+      logPerf(`[ArabicAudit: ${attempt.modelId}] ms=${Date.now() - t0} chars=${text.length}`);
+      if (text.length >= 100) return text;
+    } catch (err) {
+      const errObj = err as { status?: number; name?: string };
+      const reason = isTimeoutOrAbortError(err) ? "504-timeout" : (errObj?.status ?? errObj?.name ?? "retry");
+      logPerf(`[ArabicAudit Fallback: ${attempt.modelId}] ms=${Date.now() - t0} reason=${reason}`);
+      if (attempt.modelId === PRIMARY_MODEL && (isTransientUnavailableError(err) || isTimeoutOrAbortError(err))) {
+        primaryModelCooldownUntil = Date.now() + PRIMARY_COOLDOWN_MS;
+      }
+    }
+  }
+  return null;
+}
+
+async function fetchArabicSearchDossier(ai: GoogleGenAI, query: string): Promise<string | null> {
+  const [sixBookDirectInitial, arabicKey] = await Promise.all([
+    fetchSixBooksByNumber(query),
+    extractArabicSearchKey(ai, query),
+  ]);
+  let sixBookDirect = sixBookDirectInitial;
+
+  const effectiveKey =
+    arabicKey || (sixBookDirect ? getMatnSnippetForSearch(sixBookDirect) : null);
+
+  const [takhrijRes, googleSearchRes] = await Promise.allSettled([
+    effectiveKey ? fetchStructuredTakhrijRecords(effectiveKey) : Promise.resolve(null),
+    fetchGeminiGoogleSearchDossier(ai, query),
+  ]);
+
+  const takhrijObj = takhrijRes.status === "fulfilled" ? takhrijRes.value : null;
+  let gSearch = googleSearchRes.status === "fulfilled" ? googleSearchRes.value : null;
+
+  // If user searched by text and structured records found a Six-Books number, fetch the verbatim text + isnad in ~200ms
+  if (!sixBookDirect && takhrijObj?.sixBookMatch) {
+    sixBookDirect = await fetchSixBookByEditionAndNumber(
+      takhrijObj.sixBookMatch.edition,
+      takhrijObj.sixBookMatch.num,
+      takhrijObj.sixBookMatch.labelAr
+    );
+  }
+
+  // If Google Search is unavailable and we don't already have the verbatim Six-Books text, run a fast Arabic audit
+  if (!gSearch && !sixBookDirect && takhrijObj?.dossierText) {
+    gSearch = await auditArabicChainAndTakhrij(ai, query, takhrijObj.dossierText);
+  }
+
+  const parts: string[] = [];
+  if (sixBookDirect) parts.push(sixBookDirect);
+  if (takhrijObj?.dossierText) {
+    parts.push(`[السجلات الحديثية الموثقة لأحكام المحدثين والأرقام]\n${takhrijObj.dossierText}`);
+  }
+  if (gSearch) {
+    parts.push(`[التدقيق الحديثي الموثق]\n${gSearch}`);
+  }
+  return parts.length > 0 ? parts.join("\n\n") : null;
+}
+
 export async function verifyHadithQuery(rawQuery: unknown): Promise<Record<string, unknown>> {
   const query = typeof rawQuery === "string" ? rawQuery.trim() : "";
 
@@ -476,112 +847,152 @@ export async function verifyHadithQuery(rawQuery: unknown): Promise<Record<strin
     throw new ServiceHttpError(400, "ইনপুট ৪০০০ অক্ষরের মধ্যে সীমাবদ্ধ রাখুন।");
   }
 
-  const cacheKey = `deepv5::${query.toLowerCase()}`;
+  const cacheKey = `deepv16::${query.toLowerCase()}`;
   const cached = verificationCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     return cached.payload;
   }
 
+  const startedAt = Date.now();
+  logPerf(`=== START verifyHadithQuery ===`);
   const ai = getAiClient();
-  const userPrompt = `নিচের হাদিস, অনুবাদ বা রেফারেন্সটি অত্যন্ত গভীর ও বিস্তারিত একাডেমিক মানদণ্ডে যাচাই করে কেবল বৈধ JSON আকারে দিন। উত্তরে কোনো ওয়েবসাইটের নাম লিখবেন না এবং কেবল বিশুদ্ধ বাংলা ও প্রামাণ্য আরবি ব্যবহার করবেন।
 
-অবশ্যই নিচের বিষয়গুলো পূর্ণাঙ্গভাবে অন্তর্ভুক্ত করুন:
-১. তাখরীজ (otherBookReferences): হাদিসটি কেবল ২-৩টি নয়—আর যে যে প্রামাণ্য হাদিসগ্রন্থে রয়েছে (যেমন: বুখারী, মুসলিম, আবু দাউদ, তিরমিযী, নাসাঈ, ইবনে মাজাহ, মুসনাদে আহমাদ খণ্ড/পৃষ্ঠাসহ, দারেমী, ইবনে হিব্বান, হাকিম, তাবারানী, বায়হাকী, ইবনে আবী শায়বাহ, আবী ইয়া'লা, মিশকাত, সহীহুল জামে, সিলসিলা ইত্যাদি) তার সবগুলো রেফারেন্স অধ্যায়/খণ্ড ও হাদিস নম্বরসহ সম্পূর্ণ তালিকা দিন।
-২. প্রধান কিতাবগুলোতে ও ভিন্ন সাহাবীর সূত্রে সনদের ২-৪টি মুখ্য ধারা (primaryChains) দিন।
-৩. প্রধান আরবি সনদে থাকা সাহাবী থেকে সংকলক ইমাম পর্যন্ত একজনও বাদ না দিয়ে প্রতিটি রাবীর পরিচয়, রিজাল ইমামদের উদ্ধৃতিসহ জারহ-তাদীল এবং সনদ সংযোগ rijalChain-এ দিন।
-৪. বিতর্কিত বা উল্লেখযোগ্য রাবীদের নিয়ে গবেষণামূলক নোট (narratorResearchNotesBn) এবং ইরসাল/ইদরাজ/শায/তাদলীস যাচাই (ilalChecks) দিন।
-৫. কেন সহীহ/যয়ীফ/জাল হলো, কোন কোন মুহাদ্দিস কী বলেছেন, মতভেদ, ব্যবহারযোগ্যতা (finalUsability), হাদিসের মূল ব্যাখ্যা, ৩-৫টি গভীর শিক্ষা (hadithLessons) ও সারকথা (practicalTakeawayBn) দিন।
-৬. অনুরূপ হাদিস ও সহীহ/হাসান বিকল্প (similarAuthenticHadith): হাদিসটি যয়ীফ বা জাল হলে এই অর্থে/বিষয়ে কোনো সহীহ বা হাসান হাদিস আছে কি না তা স্পষ্ট উল্লেখ করে সংক্ষিপ্ত ১-২টি সহীহ/হাসান হাদিস (আরবি, সংক্ষিপ্ত অর্থ, কিতাব নম্বর ও মানসহ) দিন; আর সহীহ/হাসান হলেও একই বিষয়ে ১-২টি অনুরূপ প্রামাণ্য হাদিস সংক্ষেপে দিন।
+  // Stage 1: Parallel Six-Books API + Arabic takhrij records + Google Search grounding
+  const arabicDossier = await fetchArabicSearchDossier(ai, query);
+  logPerf(`Stage 1 done in ${Date.now() - startedAt}ms, hasDossier=${Boolean(arabicDossier)}`);
+
+  // Stage 2: Compile strictly grounded dossier into complete Bengali JSON schema
+  const compilationPrompt = arabicDossier
+    ? `ব্যবহারকারীর মূল অনুসন্ধান:
+"""
+${query}
+"""
+
+নিচে যাচাইকৃত আরবি তাহকীক ডসিয়ার (VERIFIED ARABIC RESEARCH DOSSIER) দেওয়া হলো। এই ডসিয়ারে থাকা প্রতিটি হাদিস নম্বর, খণ্ড/পৃষ্ঠা, আরবি সনদ ও মুহাদ্দিসের প্রকৃত রায় হুবহু অনুসরণ করে বাংলায় সংক্ষিপ্ত কিন্তু পূর্ণাঙ্গ JSON রিপোর্ট তৈরি করুন।
+
+গুরুত্বপূর্ণ নির্দেশনা:
+- ডসিয়ারে পূর্ণ আরবি সনদ ([النص والإسناد الحرفي...] বা [تقرير البحث...]) থাকলে হুবহু সেই সনদ অনুসরণ করুন। আর যদি ডসিয়ারে পূর্ণ মধ্যবর্তী সনদ না থাকে (কেবল সংকলক ও সাহাবী থাকে), তবে কখনোই অনুমান করে অন্য হাদিসের মধ্যবর্তী রাবী যোগ করবেন না—বরং arabicIsnad-এ কেবল নিশ্চিত বর্ণনাসূত্র (যেমন সংকলক থেকে সাহাবী) লিখে noteBn-এ মূল কিতাবের নম্বর দ্রষ্টব্য দিন।
+- ডসিয়ারে যদি কোনো মুহাদ্দিস "ضعيف" বা "إسناده ضعيف" বলে থাকেন এবং অন্য মুহাদ্দিস "صحيح" বা "حسن" বলে থাকেন, তবে অবশ্যই ruling.gradeCode হিসেবে "disputed" (মতভেদপূর্ণ) দিন এবং উভয় পক্ষের বক্তব্য ও রাবীগত কারণ স্পষ্টভাবে লিখুন।
+- আরবি সনদ (arabicIsnad) সর্বদা সংকলক/ইমাম বা তাঁর উস্তাদ থেকে সাহাবীর দিকে লিখবেন, কখনোই উল্টো দিকে নয়। কোনো সাহাবীকে মাজহুল বলবেন না।
+- ডসিয়ারে না থাকা অনিশ্চিত হাদিস নম্বর বানিয়ে লিখবেন না।
+
+=== VERIFIED ARABIC RESEARCH DOSSIER ===
+${arabicDossier}
+=========================================`
+    : `নিচের হাদিস, অনুবাদ বা রেফারেন্সটি অত্যন্ত সতর্কতা ও ইলমী আমানতদারিতার সাথে যাচাই করে কেবল বৈধ JSON আকারে দিন।
+
+গুরুত্বপূর্ণ সতর্কতা (সার্চ ডসিয়ার পাওয়া যায়নি—তাই কোনো সংখ্যা বা মধ্যবর্তী রাবী অনুমান করবেন না):
+- কোনো হাদিস নম্বর, খণ্ড/পৃষ্ঠা বা অজানা মধ্যবর্তী রাবী অনুমান করে লিখবেন না! কেবল ১০০% নিশ্চিত তথ্য লিখুন; যে নম্বর নিশ্চিত নয় সেখানে "নিশ্চিত নম্বর যাচাইযোগ্য নয়" লিখুন।
+- আরবি সনদ (arabicIsnad) সর্বদা সংকলক/ইমাম বা তাঁর উস্তাদ থেকে সাহাবীর দিকে লিখবেন এবং আরবি নামের বানান নির্ভুল রাখুন। কোনো সাহাবীকে মাজহুল বলবেন না।
+- তারীখুল কাবীর বা রিজাল কিতাবকে কখনোই ইমাম বুখারীর "সহীহ" হুকুম হিসেবে লিখবেন না।
+- শায়খ আলবানী (সিলসিলাহ সহীহাহ বনাম যয়ীফাহ), শু'আইব আল-আরনাউত, হাকিম, যাহাবী ও ইবনুল মাদীনীর প্রকৃত অবস্থান ও মতভেদ নির্ভুলভাবে লিখুন। মতভেদ থাকলে অবশ্যই তা স্পষ্ট করে "disputed" বা প্রযোজ্য মান দিন।
+- উত্তরে কোনো ওয়েবসাইটের নাম বা URL লিখবেন না।
 
 ব্যবহারকারীর ইনপুট:
 """
 ${query}
 """`;
 
-  async function executeAndValidate(modelId: string, rawResponse: { text?: string }) {
-    const rawText = rawResponse.text ?? "";
-    if (!rawText.trim()) {
-      throw new Error("INCOMPLETE_JSON: empty response");
-    }
-    let parsed: Record<string, unknown>;
+  async function runStructuredCompilation(
+    modelId: string,
+    thinkingLevel: ThinkingLevel,
+    attemptTimeoutCapMs: number
+  ) {
+    const t0 = Date.now();
+    const remainingBudgetMs = Math.max(12000, 54000 - (Date.now() - startedAt));
+    const timeoutMs = Math.min(attemptTimeoutCapMs, remainingBudgetMs);
     try {
-      parsed = extractJsonObject(rawText);
-    } catch {
-      parsed = await normalizeToStructuredJson(ai, modelId, rawText, query);
+      const resp = await ai.models.generateContent({
+        model: modelId,
+        contents: compilationPrompt,
+        config: {
+          systemInstruction: BENGALI_COMPILATION_SYSTEM_INSTRUCTION,
+          responseMimeType: "application/json",
+          responseSchema: VERIFICATION_RESPONSE_SCHEMA,
+          thinkingConfig: { thinkingLevel },
+          abortSignal: AbortSignal.timeout(timeoutMs),
+        },
+      });
+      const rawText = (resp.text ?? "").trim();
+      logPerf(`[Stage 2 ${modelId}] ms=${Date.now() - t0} chars=${rawText.length}`);
+      if (!rawText) {
+        throw new Error("INCOMPLETE_JSON: empty response");
+      }
+      const parsed = JSON.parse(rawText) as Record<string, unknown>;
+      const missingField = checkVerificationCompleteness(parsed);
+      if (missingField) {
+        logPerf(`[Stage 2 Incomplete ${modelId}] reason=${missingField}`);
+        throw new Error(`INCOMPLETE_JSON: ${missingField}`);
+      }
+      return parsed;
+    } catch (err) {
+      const errObj = err as { status?: number; message?: string; name?: string };
+      const reason = isTimeoutOrAbortError(err) ? "504-timeout" : (errObj?.status ?? errObj?.name ?? "retry");
+      logPerf(`[Stage 2 Retry ${modelId}] ms=${Date.now() - t0} reason=${reason}`);
+      if (modelId === PRIMARY_MODEL && (isTransientUnavailableError(err) || isTimeoutOrAbortError(err))) {
+        primaryModelCooldownUntil = Date.now() + PRIMARY_COOLDOWN_MS;
+      }
+      throw err;
     }
-    if (!isCompleteVerificationResult(parsed)) {
-      throw new Error("INCOMPLETE_JSON: missing required fields");
-    }
-    return parsed;
   }
 
-  const parsed = await generateWithSmartFallback([
-    {
-      label: "flash-lite-direct-json",
-      run: async () => {
-        const resp = await ai.models.generateContent({
-          model: PRIMARY_MODEL,
-          contents: userPrompt,
-          config: {
-            systemInstruction: SYSTEM_INSTRUCTION,
-            responseMimeType: "application/json",
-            responseSchema: VERIFICATION_RESPONSE_SCHEMA,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+  const primaryAlreadyCooldown = Date.now() < primaryModelCooldownUntil;
+  const compilationAttempts = [
+    ...(!primaryAlreadyCooldown
+      ? [
+          {
+            label: "hydrogen-compile-json",
+            run: () => runStructuredCompilation(PRIMARY_MODEL, ThinkingLevel.LOW, 20000),
           },
-        });
-        return executeAndValidate(PRIMARY_MODEL, resp);
-      },
-    },
-    {
-      label: "hydrogen-direct-json",
-      run: async () => {
-        const resp = await ai.models.generateContent({
-          model: FALLBACK_MODEL,
-          contents: userPrompt,
-          config: {
-            systemInstruction: SYSTEM_INSTRUCTION,
-            responseMimeType: "application/json",
-            responseSchema: VERIFICATION_RESPONSE_SCHEMA,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        ]
+      : []),
+    ...(arabicDossier
+      ? [
+          {
+            label: "flash-lite-compile-json-fast",
+            run: () => runStructuredCompilation(FALLBACK_MODEL, ThinkingLevel.LOW, 22000),
           },
-        });
-        return executeAndValidate(FALLBACK_MODEL, resp);
-      },
-    },
-    {
-      label: "flash-lite+search",
-      isSearch: true,
-      run: async () => {
-        const resp = await ai.models.generateContent({
-          model: PRIMARY_MODEL,
-          contents: userPrompt,
-          config: {
-            systemInstruction: SYSTEM_INSTRUCTION,
-            tools: [{ googleSearch: {} }],
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          {
+            label: "flash-lite-compile-json-retry-1",
+            delayBeforeMs: 800,
+            run: () => runStructuredCompilation(FALLBACK_MODEL, ThinkingLevel.LOW, 20000),
           },
-        });
-        return executeAndValidate(PRIMARY_MODEL, resp);
-      },
-    },
-    {
-      label: "flash-lite-direct-retry",
-      delayBeforeMs: 600,
-      run: async () => {
-        const resp = await ai.models.generateContent({
-          model: PRIMARY_MODEL,
-          contents: userPrompt,
-          config: {
-            systemInstruction: SYSTEM_INSTRUCTION,
-            responseMimeType: "application/json",
-            responseSchema: VERIFICATION_RESPONSE_SCHEMA,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          {
+            label: "flash-lite-compile-json-retry-2",
+            delayBeforeMs: 1600,
+            run: () => runStructuredCompilation(FALLBACK_MODEL, ThinkingLevel.LOW, 18000),
           },
-        });
-        return executeAndValidate(PRIMARY_MODEL, resp);
-      },
-    },
-  ]);
+        ]
+      : [
+          {
+            label: "flash-lite-compile-json-direct",
+            run: () => runStructuredCompilation(FALLBACK_MODEL, ThinkingLevel.LOW, 24000),
+          },
+          {
+            label: "flash-lite-compile-json-retry-1",
+            delayBeforeMs: 800,
+            run: () => runStructuredCompilation(FALLBACK_MODEL, ThinkingLevel.LOW, 20000),
+          },
+          {
+            label: "flash-lite-compile-json-retry-2",
+            delayBeforeMs: 1600,
+            run: () => runStructuredCompilation(FALLBACK_MODEL, ThinkingLevel.LOW, 18000),
+          },
+        ]),
+    ...(primaryAlreadyCooldown
+      ? [
+          {
+            label: "hydrogen-compile-json-last-resort",
+            run: () => runStructuredCompilation(PRIMARY_MODEL, ThinkingLevel.LOW, 16000),
+          },
+        ]
+      : []),
+  ];
+
+  const parsed = await generateWithSmartFallback(
+    compilationAttempts,
+    Math.max(18000, 52000 - (Date.now() - startedAt))
+  );
 
   const payload = {
     ...parsed,
@@ -616,37 +1027,21 @@ export async function askHadithFollowup(input: {
   }
 
   const ai = getAiClient();
-  const contents = `মূল হাদিস/রেফারেন্স: ${originalQuery}\n\nযাচাইকৃত সারসংক্ষেপ: ${contextSummary}\n\nব্যবহারকারীর ফলো-আপ প্রশ্ন: ${question}\n\nউপরের হাদিস ও সনদের আলোকে প্রামাণ্য হাদিসগ্রন্থ ও রিজাল শাস্ত্র অনুযায়ী সহজ, প্রাঞ্জল ও বিস্তারিত বাংলায় উত্তর দিন। কোনো ওয়েবসাইটের নাম উল্লেখ করবেন না।`;
+  const arabicKey = await extractArabicSearchKey(ai, `${originalQuery} ${question}`.trim());
+  const takhrijObj = arabicKey ? await fetchStructuredTakhrijRecords(arabicKey) : null;
+
+  const contents = `প্রাথমিকভাবে প্রদত্ত যাচাইকৃত তথ্য ও হাদিসের মূল প্রসঙ্গের আলোকে উত্তর দিন। কোনো ইমামের (যেমন ইবনুল মাদীনী, ইবনে মাঈন, নাসাঈ, আলবানী বা আরনাউত) জারহ-তাদীল বা বক্তব্য সম্পর্কে আপনি ১০০% নিশ্চিত না হলে কখনোই অনুমান করে বলবেন না যে তিনি "সিকাহ বলেছেন" বা "সহীহ বলেছেন"—অনিশ্চিত হলে স্পষ্ট করে বলুন যে নির্দিষ্ট উক্তিটি তাৎক্ষণিকভাবে যাচাই করা যায়নি। কোনো ওয়েবসাইটের নাম বা URL লিখবেন না।
+
+মূল হাদিস/রেফারেন্স: ${originalQuery}
+যাচাইকৃত সারসংক্ষেপ: ${contextSummary}
+${takhrijObj?.dossierText ? `সংরক্ষিত তাখরীজ তথ্য:\n${takhrijObj.dossierText}\n` : ""}ব্যবহারকারীর ফলো-আপ প্রশ্ন: ${question}`;
+
   const sysInst =
-    "আপনি একজন নির্ভরযোগ্য হাদিস ও রিজাল শাস্ত্র গবেষক। বাংলায় প্রামাণ্য হাদিস ও রিজাল গ্রন্থের সূত্র উল্লেখ করে বিস্তারিত ও সুস্পষ্ট উত্তর দিন। কোনো ওয়েবসাইটের নাম উল্লেখ করবেন না।";
+    "أنت باحث متخصص في علم الحديث والرجال. التزم بأقصى درجات الأمانة العلمية: لا تنسب أبداً توثيقاً أو تضعيفاً أو قولاً لإمام من أئمة الجرح والتعديل (مثل ابن المديني أو ابن معين أو النسائي أو الألباني) بالتخمين إذا لم تكن متأكداً منه 100% أو لم يرد في النصوص الموثقة. أجب باللغة البنغالية الفصحى دون ذكر أسماء مواقع.";
 
   const response = await generateWithSmartFallback([
     {
-      label: "followup-lite-direct",
-      run: () =>
-        ai.models.generateContent({
-          model: PRIMARY_MODEL,
-          contents,
-          config: {
-            systemInstruction: sysInst,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          },
-        }),
-    },
-    {
-      label: "followup-hydrogen-direct",
-      run: () =>
-        ai.models.generateContent({
-          model: FALLBACK_MODEL,
-          contents,
-          config: {
-            systemInstruction: sysInst,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          },
-        }),
-    },
-    {
-      label: "followup-lite-search",
+      label: "followup-hydrogen-search",
       isSearch: true,
       run: () =>
         ai.models.generateContent({
@@ -656,6 +1051,51 @@ export async function askHadithFollowup(input: {
             systemInstruction: sysInst,
             tools: [{ googleSearch: {} }],
             thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            abortSignal: AbortSignal.timeout(14000),
+          },
+        }),
+    },
+    ...(Date.now() >= primaryModelCooldownUntil
+      ? [
+          {
+            label: "followup-hydrogen-direct",
+            run: () =>
+              ai.models.generateContent({
+                model: PRIMARY_MODEL,
+                contents,
+                config: {
+                  systemInstruction: sysInst,
+                  thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                  abortSignal: AbortSignal.timeout(16000),
+                },
+              }),
+          },
+        ]
+      : []),
+    {
+      label: "followup-lite-direct",
+      run: () =>
+        ai.models.generateContent({
+          model: FALLBACK_MODEL,
+          contents,
+          config: {
+            systemInstruction: sysInst,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            abortSignal: AbortSignal.timeout(18000),
+          },
+        }),
+    },
+    {
+      label: "followup-lite-retry",
+      delayBeforeMs: 1000,
+      run: () =>
+        ai.models.generateContent({
+          model: FALLBACK_MODEL,
+          contents,
+          config: {
+            systemInstruction: sysInst,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            abortSignal: AbortSignal.timeout(16000),
           },
         }),
     },
