@@ -11,7 +11,7 @@ import {
 import { AboutPage } from './components/AboutPage';
 import { Header, NAV_ITEMS, type AppPage } from './components/Header';
 import { HistoryPage } from './components/HistoryPage';
-import { TerminologyCoursePage } from './components/TerminologyCoursePage';
+import { TerminologyDictionaryPage } from './components/TerminologyDictionaryPage';
 import { VerificationReport } from './components/VerificationReport';
 import type { HadithVerificationResult, HistoryEntry } from './types/hadith';
 
@@ -379,7 +379,7 @@ export default function App() {
                   className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-[#E5DFD3] bg-white px-4 font-medium text-[#1C1917] hover:bg-[#F5F1E8] dark:border-[#2C2925] dark:bg-[#1B1917] dark:text-[#EAE6DF] dark:hover:bg-[#25221E] transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <BookOpen className="h-3.5 w-3.5 text-[#115E46] dark:text-[#34D399]" aria-hidden="true" />
-                  <span>হাদিসের পরিভাষা কোর্স শিখুন</span>
+                  <span>হাদিসের পরিভাষা ও মূলনীতি জানুন</span>
                 </button>
 
                 {history.length > 0 && (
@@ -424,7 +424,7 @@ export default function App() {
                   className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3 text-xs font-medium text-[#57534E] hover:bg-[#EFEAE0] hover:text-[#1C1917] dark:text-[#A8A29E] dark:hover:bg-[#1B1917] dark:hover:text-[#F5F2EB] transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>পরিভাষা কোর্স</span>
+                  <span>পরিভাষা ও মূলনীতি</span>
                 </button>
                 <button
                   type="button"
@@ -452,9 +452,9 @@ export default function App() {
           />
         )}
 
-        {/* 4. TERMINOLOGY OF HADITH COURSE PAGE */}
+        {/* 4. TERMINOLOGY OF HADITH DICTIONARY & RULES PAGE */}
         {activePage === 'terminology' && (
-          <TerminologyCoursePage onGoToSearch={() => navigateTo('home', { focusInput: true })} />
+          <TerminologyDictionaryPage onGoToSearch={() => navigateTo('home', { focusInput: true })} />
         )}
 
         {/* 5. ABOUT PAGE */}
@@ -468,7 +468,7 @@ export default function App() {
 
       <footer className="border-t border-[#E5DFD3] dark:border-[#2C2925]">
         <div className="mx-auto flex max-w-6xl flex-col sm:flex-row items-center justify-between gap-3 px-4 sm:px-6 py-6 text-xs text-[#78716C] dark:text-[#A8A29E]">
-          <p>রিজাল চেকার · হাদিস, সনদ, রাবী বিশ্লেষণ ও পরিভাষা শিক্ষা</p>
+          <p>রিজাল চেকার · হাদিস, সনদ, রাবী বিশ্লেষণ ও পরিভাষা অভিধান</p>
           <div className="flex flex-wrap items-center gap-4">
             {NAV_ITEMS.map((item) => (
               <button

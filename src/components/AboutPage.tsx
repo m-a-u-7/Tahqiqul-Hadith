@@ -39,8 +39,8 @@ const APP_FEATURES = [
     desc: 'হাদিসের প্রাসঙ্গিক ব্যাখ্যা ও ৩–৫টি গভীর শিক্ষণীয় দিক ছাড়াও বিশেষ করে যয়ীফ ও জাল বর্ণনার ক্ষেত্রে একই অর্থে কোনো সহীহ বা হাসান হাদিস আছে কি না তা সংক্ষেপে দেখানো হয়।',
   },
   {
-    title: 'ফলো-আপ প্রশ্নোত্তর, ইতিহাস ও পরিভাষা কোর্স',
-    desc: 'যাচাইকৃত হাদিস নিয়ে নির্দিষ্ট রাবী বা ব্যাখ্যা সম্পর্কে সরাসরি প্রশ্ন করার সুবিধা, ব্রাউজারে যাচাইয়ের ইতিহাস সংরক্ষণ এবং ৬ অধ্যায়ের কুইজসহ পরিভাষা শিক্ষার কোর্স রয়েছে।',
+    title: 'ফলো-আপ প্রশ্নোত্তর, ইতিহাস ও পরিভাষা অভিধান',
+    desc: 'যাচাইকৃত হাদিস নিয়ে নির্দিষ্ট রাবী বা ব্যাখ্যা সম্পর্কে সরাসরি প্রশ্ন করার সুবিধা, ব্রাউজারে যাচাইয়ের ইতিহাস সংরক্ষণ এবং হাদিসের পরিভাষা অভিধান ও মূলনীতির পূর্ণাঙ্গ নির্দেশিকা রয়েছে।',
   },
 ];
 
@@ -73,7 +73,7 @@ export function AboutPage({ onGoToSearch, onGoToCourse }: AboutPageProps) {
             onClick={onGoToCourse}
             className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[#E5DFD3] bg-white px-4 text-sm font-medium text-[#1C1917] hover:bg-[#F5F1E8] dark:border-[#2C2925] dark:bg-[#1B1917] dark:text-[#EAE6DF] dark:hover:bg-[#25221E] transition-colors whitespace-nowrap cursor-pointer"
           >
-            <span>পরিভাষা কোর্স দেখুন</span>
+            <span>পরিভাষা ও মূলনীতি দেখুন</span>
           </button>
         </div>
       </div>

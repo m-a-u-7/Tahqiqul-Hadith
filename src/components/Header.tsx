@@ -12,7 +12,7 @@ interface HeaderProps {
 export const NAV_ITEMS: Array<{ id: Exclude<AppPage, 'result'>; label: string }> = [
   { id: 'home', label: 'যাচাই করুন' },
   { id: 'history', label: 'ইতিহাস' },
-  { id: 'terminology', label: 'পরিভাষা কোর্স' },
+  { id: 'terminology', label: 'পরিভাষা ও মূলনীতি' },
   { id: 'about', label: 'পরিচিতি' },
 ];
 
