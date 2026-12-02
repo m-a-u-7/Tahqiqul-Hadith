@@ -25,7 +25,7 @@ export function Header({ activePage, onNavigate, isDark, onToggleTheme }: Header
           onClick={() => onNavigate('home')}
           className="font-display text-xl font-semibold tracking-tight text-[#1C1917] dark:text-[#F5F2EB] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#115E46]"
         >
-          রিজাল চেকার
+          তাহকীকুল হাদিস
         </button>
 
         <nav

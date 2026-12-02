@@ -153,7 +153,7 @@ function buildPdfBlocksHtml(result: HadithVerificationResult, stanceOverride?: s
     <div style="font-family:${fontSans};color:#1C1917;padding-bottom:18px;">
       <div style="display:flex;justify-content:space-between;align-items:flex-end;border-bottom:2px solid #115E46;padding-bottom:12px;margin-bottom:18px;">
         <div>
-          <div style="font-size:11px;color:#57534E;letter-spacing:0.04em;">রিজাল চেকার · হাদিস ও সনদ তাহকীক প্রতিবেদন</div>
+          <div style="font-size:11px;color:#57534E;letter-spacing:0.04em;">তাহকীকুল হাদিস (Tahqiqul Hadith) · হাদিস ও সনদ তাহকীক প্রতিবেদন</div>
           <div style="font-family:${fontDisplay};font-size:22px;font-weight:700;color:#1C1917;margin-top:3px;">তাহকীক ও রিজাল বিশ্লেষণ</div>
         </div>
         <div style="text-align:right;font-size:11px;color:#78716C;">
@@ -556,7 +556,7 @@ function buildPdfBlocksHtml(result: HadithVerificationResult, stanceOverride?: s
           : ''
       }
       <div style="border-top:1px solid #E5DFD3;background:#FBF9F5;padding:10px 20px;display:flex;justify-content:space-between;align-items:center;font-size:11px;color:#78716C;">
-        <span>রিজাল চেকার · হাদিস ও সনদ যাচাই প্রতিবেদন</span>
+        <span>তাহকীকুল হাদিস (Tahqiqul Hadith) · হাদিস ও সনদ যাচাই প্রতিবেদন</span>
         <span>Created by Muhammad Aslam Uddin</span>
       </div>
     </div>
@@ -691,12 +691,12 @@ export async function exportTahqiqPdf(
     pdf.setTextColor(120, 113, 108);
     for (let i = 1; i <= totalPages; i++) {
       pdf.setPage(i);
-      pdf.text(`Rijal Checker · Tahqiq Report`, marginX, pageHeightMm - 6);
+      pdf.text(`Tahqiqul Hadith · Tahqiq Report`, marginX, pageHeightMm - 6);
       pdf.text(`${i} / ${totalPages}`, pageWidthMm - marginX, pageHeightMm - 6, { align: 'right' });
     }
 
     const safeFileStamp = new Date().toISOString().slice(0, 10);
-    pdf.save(`rijal-checker-tahqiq-${safeFileStamp}.pdf`);
+    pdf.save(`tahqiqul-hadith-report-${safeFileStamp}.pdf`);
   } finally {
     if (host.parentNode) {
       host.parentNode.removeChild(host);

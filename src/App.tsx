@@ -468,7 +468,7 @@ export default function App() {
 
       <footer className="border-t border-[#E5DFD3] dark:border-[#2C2925]">
         <div className="mx-auto flex max-w-6xl flex-col sm:flex-row items-center justify-between gap-3 px-4 sm:px-6 py-6 text-xs text-[#78716C] dark:text-[#A8A29E]">
-          <p>রিজাল চেকার · হাদিস, সনদ, রাবী বিশ্লেষণ ও পরিভাষা অভিধান</p>
+          <p>তাহকীকুল হাদিস (Tahqiqul Hadith) · হাদিস, সনদ, রাবী বিশ্লেষণ ও পরিভাষা অভিধান</p>
           <div className="flex flex-wrap items-center gap-4">
             {NAV_ITEMS.map((item) => (
               <button

@@ -305,7 +305,7 @@ export function VerificationReport({ result }: VerificationReportProps) {
 
   async function handleCopyReport() {
     const sections: string[] = [
-      `হাদিস ও সনদ যাচাই রিপোর্ট (রিজাল চেকার)`,
+      `হাদিস ও সনদ যাচাই রিপোর্ট (তাহকীকুল হাদিস)`,
       `========================================`,
       `মান: ${safeRuling.labelBn}${safeRuling.labelAr ? ` (${safeRuling.labelAr})` : ''}`,
       `সিদ্ধান্ত ও গ্রহণযোগ্যতা: ${clearStance.labelBn}`,
